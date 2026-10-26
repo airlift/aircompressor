@@ -190,6 +190,11 @@ that have Hadoop dependencies, each algorithm also provides a `CompressionCodec`
 
 This library requires a Java 22+ virtual machine containing the `sun.misc.Unsafe` interface running on a little endian platform.
 
+Native libraries are bundled for Linux on AMD64 and AArch64, and macOS on AArch64.
+Other platforms use the Java implementations, so features that need native code are unavailable there:
+XXHash3 hashing of byte arrays, segments, and streams, Zstd compression levels other than the default,
+LZ4 acceleration other than the default, and Deflate levels 10 to 12.
+
 # Configuration
 
 Temporary directory used to unpack and load native libraries can be configured using the `aircompressor.tmpdir` system property,
