@@ -28,6 +28,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
+import java.util.function.DoubleSupplier;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -153,6 +154,50 @@ public abstract class AbstractTestZstd
         int decompressedSize = getDecompressor().decompress(compressed, 0, compressedSize, decompressed, 0, decompressed.length);
 
         assertByteArraysEqual(original, 0, original.length, decompressed, 0, decompressedSize);
+    }
+
+    @Test
+    void testHuffmanTableOfBlockStoredRaw()
+    {
+        // Block 1 builds a Huffman table for its literals but misses the minimum gain, so it is stored raw.
+        // Block 2 commits with raw literals, and block 3 reuses the previous table (treeless literals).
+        // The table built for block 1 must not become the previous table: the decoder never received it.
+        byte[] original = generateHuffmanTableOfBlockStoredRaw();
+
+        Compressor compressor = getCompressor();
+        byte[] compressed = new byte[compressor.maxCompressedLength(original.length)];
+        int compressedSize = compressor.compress(original, 0, original.length, compressed, 0, compressed.length);
+
+        byte[] decompressed = new byte[original.length];
+        int decompressedSize = getDecompressor().decompress(compressed, 0, compressedSize, decompressed, 0, decompressed.length);
+        assertByteArraysEqual(original, 0, original.length, decompressed, 0, decompressedSize);
+
+        decompressed = new byte[original.length];
+        decompressedSize = getVerifyDecompressor().decompress(compressed, 0, compressedSize, decompressed, 0, decompressed.length);
+        assertByteArraysEqual(original, 0, original.length, decompressed, 0, decompressedSize);
+    }
+
+    private static byte[] generateHuffmanTableOfBlockStoredRaw()
+    {
+        // mulberry32, seed 7
+        int[] state = {7};
+        DoubleSupplier random = () -> {
+            state[0] += 0x6d2b79f5;
+            int s = state[0];
+            int t = (s ^ (s >>> 15)) * (1 | s);
+            t = (t + ((t ^ (t >>> 7)) * (61 | t))) ^ t;
+            return ((t ^ (t >>> 14)) & 0xFFFF_FFFFL) / 4294967296.0;
+        };
+
+        int blockSize = 128 * 1024;
+        byte[] data = new byte[3 * blockSize];
+        for (int i = 0; i < blockSize; i++) {
+            data[i] = (byte) (random.getAsDouble() < 0.15961 ? Math.floor(random.getAsDouble() * 16) : Math.floor(random.getAsDouble() * 256));
+        }
+        for (int i = 0; i < 600; i++) {
+            data[2 * blockSize + i] = (byte) Math.floor(Math.pow(random.getAsDouble(), 3) * 256);
+        }
+        return data;
     }
 
     @Test

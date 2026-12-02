@@ -244,12 +244,16 @@ final class ZstdFrameCompressor
         int compressedSize = compressedLiteralsSize + compressedSequencesSize;
         if (compressedSize == 0) {
             // not compressible
+            context.huffmanContext.discardTemporaryTable();
             return compressedSize;
         }
 
         // Check compressibility
         int maxCompressedSize = inputSize - calculateMinimumGain(inputSize, parameters.getStrategy());
         if (compressedSize > maxCompressedSize) {
+            // The block is stored raw, so the decoder never sees a Huffman table built for its literals.
+            // Discard it, or the next committed block adopts it and a later block reuses it (treeless literals).
+            context.huffmanContext.discardTemporaryTable();
             return 0; // not compressed
         }
 
