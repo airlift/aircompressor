@@ -85,8 +85,7 @@ jobs:
         run: |
           git status
           git describe
-          git push origin master
-          git push origin --tags
+          git push --atomic origin master "refs/tags/${VERSION}"
 
       - name: Create release notes
         env:
