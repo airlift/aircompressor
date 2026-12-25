@@ -82,8 +82,10 @@ class Huffman
 
         int totalWeight = 0;
         for (int i = 0; i < outputSize; i++) {
-            ranks[weights[i]]++;
-            totalWeight += (1 << weights[i]) >> 1;   // TODO same as 1 << (weights[n] - 1)?
+            int weight = weights[i];
+            verify(weight >= 0 && weight <= MAX_TABLE_LOG, input, "Input is corrupted");
+            ranks[weight]++;
+            totalWeight += (1 << weight) >> 1;   // TODO same as 1 << (weights[n] - 1)?
         }
         verify(totalWeight != 0, input, "Input is corrupted");
 
