@@ -79,6 +79,26 @@ public abstract class AbstractTestZstd
     }
 
     @Test
+    void testConcatenatedFramesWithDifferentHuffmanTables()
+    {
+        // Each frame has two blocks, and the second one can reuse the Huffman table of the first (treeless literals)
+        Random random = new Random(42);
+        byte[] first = new byte[136 * 1024];
+        byte[] second = new byte[first.length];
+        for (int i = 0; i < first.length; i++) {
+            first[i] = (byte) random.nextInt(16);
+            second[i] = (byte) (128 + random.nextInt(50));
+        }
+        byte[] compressed = Bytes.concat(compress(first), compress(second));
+
+        byte[] expected = Bytes.concat(first, second);
+        byte[] decompressed = new byte[expected.length];
+        int decompressedSize = getDecompressor().decompress(compressed, 0, compressed.length, decompressed, 0, decompressed.length);
+
+        assertByteArraysEqual(expected, 0, expected.length, decompressed, 0, decompressedSize);
+    }
+
+    @Test
     void testDecompressEmptyContent()
     {
         for (String frame : List.of(
