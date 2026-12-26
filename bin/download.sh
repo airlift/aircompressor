@@ -59,13 +59,19 @@ download_macos()
     echo "=> downloaded"
 }
 
-build_lz4_linux()
+build_linux_from_source()
 {
-    VERSION="$1"
+    LIB_NAME="$1"
+    TARBALL_URL="$2"
+    SRC_DIR="$3"
+    MAKE_SUBDIR="$4"
+    ARTIFACT_PATH="$5"
+    shift 5
+
     MISSING=()
     for TARGET in linux-amd64 linux-aarch64; do
-        echo "Build $TARGET/liblz4.so ..."
-        if [ -f "$RESOURCES/$TARGET/liblz4.so" ]; then
+        echo "Build $TARGET/$LIB_NAME ..."
+        if [ -f "$RESOURCES/$TARGET/$LIB_NAME" ]; then
             echo "=> skipped"
         else
             MISSING+=("$TARGET")
@@ -77,18 +83,23 @@ build_lz4_linux()
     fi
 
     TEMP_DIR=$(mktemp -d)
-    curl -sSL "https://github.com/lz4/lz4/archive/refs/tags/v${VERSION}.tar.gz" | tar -xz -C "$TEMP_DIR"
+    curl -sSL "$TARBALL_URL" | tar -xz -C "$TEMP_DIR"
     docker run --rm \
         -v "$TEMP_DIR:/work" \
         debian:bookworm-slim bash -euo pipefail -c '
-            VERSION="$1"; shift
+            LIB_NAME="$1"
+            SRC_DIR="$2"
+            MAKE_SUBDIR="$3"
+            ARTIFACT_PATH="$4"
+            TARGETS="$5"
+            shift 5
             HOST_ARCH=$(uname -m)
             PKGS=(make gcc libc6-dev binutils)
             [ "$HOST_ARCH" != "x86_64" ] && PKGS+=(gcc-x86-64-linux-gnu libc6-dev-amd64-cross binutils-x86-64-linux-gnu)
             [ "$HOST_ARCH" != "aarch64" ] && PKGS+=(gcc-aarch64-linux-gnu libc6-dev-arm64-cross binutils-aarch64-linux-gnu)
             apt-get update -qq
             DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${PKGS[@]}" >/dev/null
-            for TARGET in "$@"; do
+            for TARGET in $TARGETS; do
                 case "$TARGET" in
                     linux-aarch64)
                         if [ "$HOST_ARCH" = "aarch64" ]; then CC=gcc; STRIP=strip; else CC=aarch64-linux-gnu-gcc; STRIP=aarch64-linux-gnu-strip; fi ;;
@@ -96,19 +107,35 @@ build_lz4_linux()
                         if [ "$HOST_ARCH" = "x86_64" ]; then CC=gcc; STRIP=strip; else CC=x86_64-linux-gnu-gcc; STRIP=x86_64-linux-gnu-strip; fi ;;
                 esac
                 rm -rf "/tmp/build-$TARGET"
-                cp -a "/work/lz4-${VERSION}" "/tmp/build-$TARGET"
-                make -C "/tmp/build-$TARGET/lib" lib-release BUILD_STATIC=no MULTITHREAD=0 CC="$CC" CFLAGS="-O3"
-                "$STRIP" --strip-unneeded "/tmp/build-$TARGET/lib/liblz4.so.${VERSION}"
-                cp "/tmp/build-$TARGET/lib/liblz4.so.${VERSION}" "/work/${TARGET}-liblz4.so"
+                cp -a "/work/${SRC_DIR}" "/tmp/build-$TARGET"
+                make -C "/tmp/build-$TARGET/${MAKE_SUBDIR}" CC="$CC" "$@"
+                "$STRIP" --strip-unneeded "/tmp/build-$TARGET/${ARTIFACT_PATH}"
+                cp "/tmp/build-$TARGET/${ARTIFACT_PATH}" "/work/${TARGET}-${LIB_NAME}"
             done
-        ' _ "$VERSION" "${MISSING[@]}"
+        ' _ "$LIB_NAME" "$SRC_DIR" "$MAKE_SUBDIR" "$ARTIFACT_PATH" "${MISSING[*]}" "$@"
 
     for TARGET in "${MISSING[@]}"; do
-        mv -f "$TEMP_DIR/${TARGET}-liblz4.so" "$RESOURCES/$TARGET/liblz4.so"
-        chmod 644 "$RESOURCES/$TARGET/liblz4.so"
-        echo "=> built $TARGET/liblz4.so"
+        TMP_OUT=$(mktemp "$RESOURCES/$TARGET/.${LIB_NAME}.XXXXXX")
+        if ! cp "$TEMP_DIR/${TARGET}-${LIB_NAME}" "$TMP_OUT" || ! chmod 644 "$TMP_OUT" || ! mv -f "$TMP_OUT" "$RESOURCES/$TARGET/$LIB_NAME"; then
+            rm -f "$TMP_OUT"
+            rm -rf "$TEMP_DIR"
+            return 1
+        fi
+        echo "=> built $TARGET/$LIB_NAME"
     done
     rm -rf "$TEMP_DIR"
+}
+
+build_lz4_linux()
+{
+    VERSION="$1"
+    build_linux_from_source \
+        liblz4.so \
+        "https://github.com/lz4/lz4/archive/refs/tags/v${VERSION}.tar.gz" \
+        "lz4-${VERSION}" \
+        lib \
+        "lib/liblz4.so.${VERSION}" \
+        lib-release BUILD_STATIC=no MULTITHREAD=0 CFLAGS="-O3"
 }
 
 build_lz4_macos()
@@ -132,6 +159,20 @@ build_lz4_macos()
     chmod 644 "$OUT"
     rm -rf "$TEMP_DIR"
     echo "=> built"
+}
+
+build_xxhash_linux()
+{
+    VERSION="$1"
+    # xxHash's Makefile defaults to -O3 and appends -fPIC and warning flags, so leave CFLAGS unset
+    # (passing CFLAGS="-O3" on the command line would override those).
+    build_linux_from_source \
+        libxxhash.so \
+        "https://github.com/Cyan4973/xxHash/archive/refs/tags/v${VERSION}.tar.gz" \
+        "xxHash-${VERSION}" \
+        . \
+        "libxxhash.so.${VERSION}" \
+        libxxhash
 }
 
 # Snappy
@@ -177,16 +218,8 @@ download_linux \
   "/usr/lib/aarch64-linux-gnu/libbz2.so.1.0.4" \
   "linux-aarch64/libbz2.so"
 
-# XXHash
-download_linux \
-  "https://kojipkgs.fedoraproject.org/packages/xxhash/0.8.4/2.fc43/x86_64/xxhash-libs-0.8.4-2.fc43.x86_64.rpm" \
-  "/usr/lib64/libxxhash.so.0.8.4" \
-  "linux-amd64/libxxhash.so"
-
-download_linux \
-  "https://kojipkgs.fedoraproject.org/packages/xxhash/0.8.4/2.fc43/aarch64/xxhash-libs-0.8.4-2.fc43.aarch64.rpm" \
-  "/usr/lib64/libxxhash.so.0.8.4" \
-  "linux-aarch64/libxxhash.so"
+# XXHash (Linux built from upstream source; Fedora's build adds aarch64 PAC and frame-pointer code and requires glibc 2.36)
+build_xxhash_linux 0.8.4
 
 download_macos \
   xxhash 0.8.4 libxxhash.0.8.4.dylib arm64 macos-aarch64/libxxhash.dylib
