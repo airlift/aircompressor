@@ -59,6 +59,81 @@ download_macos()
     echo "=> downloaded"
 }
 
+build_lz4_linux()
+{
+    VERSION="$1"
+    MISSING=()
+    for TARGET in linux-amd64 linux-aarch64; do
+        echo "Build $TARGET/liblz4.so ..."
+        if [ -f "$RESOURCES/$TARGET/liblz4.so" ]; then
+            echo "=> skipped"
+        else
+            MISSING+=("$TARGET")
+        fi
+    done
+
+    if [ ${#MISSING[@]} -eq 0 ]; then
+        return
+    fi
+
+    TEMP_DIR=$(mktemp -d)
+    curl -sSL "https://github.com/lz4/lz4/archive/refs/tags/v${VERSION}.tar.gz" | tar -xz -C "$TEMP_DIR"
+    docker run --rm \
+        -v "$TEMP_DIR:/work" \
+        debian:bookworm-slim bash -euo pipefail -c '
+            VERSION="$1"; shift
+            HOST_ARCH=$(uname -m)
+            PKGS=(make gcc libc6-dev binutils)
+            [ "$HOST_ARCH" != "x86_64" ] && PKGS+=(gcc-x86-64-linux-gnu libc6-dev-amd64-cross binutils-x86-64-linux-gnu)
+            [ "$HOST_ARCH" != "aarch64" ] && PKGS+=(gcc-aarch64-linux-gnu libc6-dev-arm64-cross binutils-aarch64-linux-gnu)
+            apt-get update -qq
+            DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${PKGS[@]}" >/dev/null
+            for TARGET in "$@"; do
+                case "$TARGET" in
+                    linux-aarch64)
+                        if [ "$HOST_ARCH" = "aarch64" ]; then CC=gcc; STRIP=strip; else CC=aarch64-linux-gnu-gcc; STRIP=aarch64-linux-gnu-strip; fi ;;
+                    linux-amd64)
+                        if [ "$HOST_ARCH" = "x86_64" ]; then CC=gcc; STRIP=strip; else CC=x86_64-linux-gnu-gcc; STRIP=x86_64-linux-gnu-strip; fi ;;
+                esac
+                rm -rf "/tmp/build-$TARGET"
+                cp -a "/work/lz4-${VERSION}" "/tmp/build-$TARGET"
+                make -C "/tmp/build-$TARGET/lib" lib-release BUILD_STATIC=no MULTITHREAD=0 CC="$CC" CFLAGS="-O3"
+                "$STRIP" --strip-unneeded "/tmp/build-$TARGET/lib/liblz4.so.${VERSION}"
+                cp "/tmp/build-$TARGET/lib/liblz4.so.${VERSION}" "/work/${TARGET}-liblz4.so"
+            done
+        ' _ "$VERSION" "${MISSING[@]}"
+
+    for TARGET in "${MISSING[@]}"; do
+        mv -f "$TEMP_DIR/${TARGET}-liblz4.so" "$RESOURCES/$TARGET/liblz4.so"
+        chmod 644 "$RESOURCES/$TARGET/liblz4.so"
+        echo "=> built $TARGET/liblz4.so"
+    done
+    rm -rf "$TEMP_DIR"
+}
+
+build_lz4_macos()
+{
+    VERSION="$1"
+    OUT="$RESOURCES/$2"
+    echo "Build $2 ..."
+    if [ -f "$OUT" ]; then
+        echo "=> skipped"
+        return
+    fi
+
+    TEMP_DIR=$(mktemp -d)
+    curl -sSL "https://github.com/lz4/lz4/archive/refs/tags/v${VERSION}.tar.gz" | tar -xz -C "$TEMP_DIR"
+    make -C "$TEMP_DIR/lz4-${VERSION}/lib" lib-release BUILD_STATIC=no MULTITHREAD=0 \
+        CFLAGS="-O3 -arch arm64 -mmacosx-version-min=15.0" \
+        LDFLAGS="-arch arm64 -mmacosx-version-min=15.0"
+    strip -x "$TEMP_DIR/lz4-${VERSION}/lib/liblz4.${VERSION}.dylib"
+    codesign -f -s - "$TEMP_DIR/lz4-${VERSION}/lib/liblz4.${VERSION}.dylib"
+    mv -f "$TEMP_DIR/lz4-${VERSION}/lib/liblz4.${VERSION}.dylib" "$OUT"
+    chmod 644 "$OUT"
+    rm -rf "$TEMP_DIR"
+    echo "=> built"
+}
+
 # Snappy
 download_linux \
   "https://deb.debian.org/debian/pool/main/s/snappy/libsnappy1v5_1.3.1-4_amd64.deb" \
@@ -87,19 +162,9 @@ download_linux \
 download_macos \
   zstd 1.6.0 libzstd.1.6.0.dylib arm64 macos-aarch64/libzstd.dylib
 
-# LZ4
-download_linux \
-  "https://deb.debian.org/debian/pool/main/l/lz4/liblz4-1_1.10.0-10_amd64.deb" \
-  "/usr/lib/x86_64-linux-gnu/liblz4.so.1.10.0" \
-  "linux-amd64/liblz4.so"
-
-download_linux \
-  "https://deb.debian.org/debian/pool/main/l/lz4/liblz4-1_1.10.0-10_arm64.deb" \
-  "/usr/lib/aarch64-linux-gnu/liblz4.so.1.10.0" \
-  "linux-aarch64/liblz4.so"
-
-download_macos \
-  lz4 1.11.0 liblz4.1.11.0.dylib arm64 macos-aarch64/liblz4.dylib
+# LZ4 (built from upstream source)
+build_lz4_linux 1.12.0
+build_lz4_macos 1.12.0 macos-aarch64/liblz4.dylib
 
 # bzip2
 download_linux \
