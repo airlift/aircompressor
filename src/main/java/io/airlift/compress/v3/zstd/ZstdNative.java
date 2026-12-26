@@ -121,7 +121,7 @@ final class ZstdNative
     private static final int ERROR_DST_SIZE_TOO_SMALL = 70;
     private static final int ERROR_SRC_SIZE_WRONG = 72;
 
-    // ZSTD_isError(code) == unsigned(code) > (size_t)(-ZSTD_error_maxCode); ZSTD_error_maxCode is 120 in zstd 1.5.7.
+    // ZSTD_isError(code) == unsigned(code) > (size_t)(-ZSTD_error_maxCode); ZSTD_error_maxCode is 120 in zstd 1.6.0.
     private static final long ERROR_THRESHOLD = -120L;
 
     // ZSTD_EndDirective values for compressStream2
