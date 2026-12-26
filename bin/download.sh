@@ -179,13 +179,13 @@ download_linux \
 
 # XXHash
 download_linux \
-  "https://deb.debian.org/debian/pool/main/x/xxhash/libxxhash0_0.8.3-2_amd64.deb" \
-  "/usr/lib/x86_64-linux-gnu/libxxhash.so.0.8.3" \
+  "https://kojipkgs.fedoraproject.org/packages/xxhash/0.8.4/2.fc43/x86_64/xxhash-libs-0.8.4-2.fc43.x86_64.rpm" \
+  "/usr/lib64/libxxhash.so.0.8.4" \
   "linux-amd64/libxxhash.so"
 
 download_linux \
-  "https://deb.debian.org/debian/pool/main/x/xxhash/libxxhash0_0.8.3-2_arm64.deb" \
-  "/usr/lib/aarch64-linux-gnu/libxxhash.so.0.8.3" \
+  "https://kojipkgs.fedoraproject.org/packages/xxhash/0.8.4/2.fc43/aarch64/xxhash-libs-0.8.4-2.fc43.aarch64.rpm" \
+  "/usr/lib64/libxxhash.so.0.8.4" \
   "linux-aarch64/libxxhash.so"
 
 download_macos \
