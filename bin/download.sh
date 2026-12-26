@@ -14,7 +14,14 @@ download_linux()
     fi
 
     TEMP=$(mktemp)
-    curl -sSL "$1" | tar -xO data.tar.xz | tar -xO ".$2" > "$TEMP"
+    case "$1" in
+        *.rpm)
+            curl -sSL "$1" | tar -xO ".$2" > "$TEMP"
+            ;;
+        *)
+            curl -sSL "$1" | tar -xO data.tar.xz | tar -xO ".$2" > "$TEMP"
+            ;;
+    esac
     mv -f "$TEMP" "$OUT"
     chmod 644 "$OUT"
     echo "=> downloaded"
@@ -121,14 +128,14 @@ download_macos \
 
 # libdeflate
 download_linux \
-  "https://deb.debian.org/debian/pool/main/libd/libdeflate/libdeflate0_1.25-1_amd64.deb" \
-  "/usr/lib/x86_64-linux-gnu/libdeflate.so.0" \
+  "https://kojipkgs.fedoraproject.org/packages/libdeflate/1.27/1.el9/x86_64/libdeflate-1.27-1.el9.x86_64.rpm" \
+  "/usr/lib64/libdeflate.so.0" \
   "linux-amd64/libdeflate.so"
 
 download_linux \
-  "https://deb.debian.org/debian/pool/main/libd/libdeflate/libdeflate0_1.25-1_arm64.deb" \
-  "/usr/lib/aarch64-linux-gnu/libdeflate.so.0" \
+  "https://kojipkgs.fedoraproject.org/packages/libdeflate/1.27/1.el9/aarch64/libdeflate-1.27-1.el9.aarch64.rpm" \
+  "/usr/lib64/libdeflate.so.0" \
   "linux-aarch64/libdeflate.so"
 
 download_macos \
-  libdeflate 1.26 libdeflate.0.dylib arm64 macos-aarch64/libdeflate.dylib
+  libdeflate 1.27 libdeflate.0.dylib arm64 macos-aarch64/libdeflate.dylib
