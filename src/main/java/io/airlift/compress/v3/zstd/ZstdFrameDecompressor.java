@@ -223,6 +223,8 @@ class ZstdFrameDecompressor
         currentLiteralsLengthTable = null;
         currentOffsetCodesTable = null;
         currentMatchLengthTable = null;
+
+        huffman.reset();
     }
 
     static int decodeRawBlock(Object inputBase, long inputAddress, int blockSize, Object outputBase, long outputAddress, long outputLimit)

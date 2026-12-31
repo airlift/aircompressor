@@ -18,12 +18,23 @@ import com.google.common.primitives.Bytes;
 import io.airlift.compress.v3.MalformedInputException;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Random;
 
+import static io.airlift.compress.v3.zstd.Constants.COMPRESSED_LITERALS_BLOCK;
+import static io.airlift.compress.v3.zstd.Constants.SIZE_OF_BLOCK_HEADER;
+import static io.airlift.compress.v3.zstd.Constants.SIZE_OF_INT;
+import static io.airlift.compress.v3.zstd.Constants.TREELESS_LITERALS_BLOCK;
+import static io.airlift.compress.v3.zstd.ZstdFrameDecompressor.readFrameHeader;
+import static java.nio.ByteOrder.LITTLE_ENDIAN;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static sun.misc.Unsafe.ARRAY_BYTE_BASE_OFFSET;
 
 // The Java and native decompressors must report invalid input the same way, so callers can rely on MalformedInputException
 class TestZstdMalformedInput
@@ -126,6 +137,62 @@ class TestZstdMalformedInput
     }
 
     @Test
+    void testDecompressTreelessLiteralsWithoutHuffmanTable()
+    {
+        byte[] uncompressed = generateHuffmanCompressible();
+        byte[] compressed = compress(uncompressed);
+        byte[] corruptFrame = removeHuffmanTable(compressed);
+        byte[] output = new byte[uncompressed.length];
+        for (ZstdDecompressor decompressor : decompressors()) {
+            assertThatThrownBy(() -> decompressor.decompress(corruptFrame, 0, corruptFrame.length, output, 0, output.length))
+                    .as("%s before any other frame", decompressor.getClass().getSimpleName())
+                    .isInstanceOf(MalformedInputException.class)
+                    .hasMessageMatching("Dictionary is corrupted.*");
+
+            // the table of a frame from an earlier call must not be used
+            assertThat(decompressor.decompress(compressed, 0, compressed.length, output, 0, output.length)).isEqualTo(uncompressed.length);
+            assertThatThrownBy(() -> decompressor.decompress(corruptFrame, 0, corruptFrame.length, output, 0, output.length))
+                    .as("%s after a valid frame", decompressor.getClass().getSimpleName())
+                    .isInstanceOf(MalformedInputException.class)
+                    .hasMessageMatching("Dictionary is corrupted.*");
+        }
+    }
+
+    @Test
+    void testDecompressTreelessLiteralsWithoutHuffmanTableInSecondFrame()
+    {
+        byte[] uncompressed = generateHuffmanCompressible();
+        byte[] frame = compress(uncompressed);
+        byte[] compressed = Bytes.concat(frame, removeHuffmanTable(frame));
+        byte[] output = new byte[uncompressed.length * 2];
+        for (ZstdDecompressor decompressor : decompressors()) {
+            assertThatThrownBy(() -> decompressor.decompress(compressed, 0, compressed.length, output, 0, output.length))
+                    .as(decompressor.getClass().getSimpleName())
+                    .isInstanceOf(MalformedInputException.class)
+                    .hasMessageMatching("Dictionary is corrupted.*");
+        }
+    }
+
+    @Test
+    void testStreamTreelessLiteralsWithoutHuffmanTableInSecondFrame()
+            throws IOException
+    {
+        byte[] uncompressed = generateHuffmanCompressible();
+        byte[] frame = compress(uncompressed);
+        byte[] compressed = Bytes.concat(frame, removeHuffmanTable(frame));
+        for (ZstdInputStreamBase delegate : List.of(
+                new ZstdJavaInputStream(new ByteArrayInputStream(compressed)),
+                new ZstdNativeInputStream(new ByteArrayInputStream(compressed)))) {
+            try (ZstdInputStream in = new ZstdInputStream(delegate)) {
+                assertThatThrownBy(in::readAllBytes)
+                        .as(delegate.getClass().getSimpleName())
+                        .isInstanceOf(MalformedInputException.class)
+                        .hasMessageMatching("Dictionary is corrupted.*");
+            }
+        }
+    }
+
+    @Test
     void testGetDecompressedSizeTruncatedHeader()
     {
         byte[] compressed = compress(UNCOMPRESSED);
@@ -175,5 +242,37 @@ class TestZstdMalformedInput
         byte[] compressed = new byte[compressor.maxCompressedLength(uncompressed.length)];
         int compressedLength = compressor.compress(uncompressed, 0, uncompressed.length, compressed, 0, compressed.length);
         return Arrays.copyOf(compressed, compressedLength);
+    }
+
+    private static byte[] generateHuffmanCompressible()
+    {
+        Random random = new Random(42);
+        byte[] data = new byte[8 * 1024];
+        for (int i = 0; i < data.length; i++) {
+            data[i] = (byte) random.nextInt(16);
+        }
+        return data;
+    }
+
+    // Changes the literals of the first block to treeless, which reuse the Huffman table of an earlier block, and removes their table.
+    // The content and its checksum stay the same, so the frame is only invalid because there is no earlier block.
+    private static byte[] removeHuffmanTable(byte[] frame)
+    {
+        int blockOffset = SIZE_OF_INT + (int) readFrameHeader(frame, ARRAY_BYTE_BASE_OFFSET + SIZE_OF_INT, ARRAY_BYTE_BASE_OFFSET + frame.length).headerSize;
+        int literalsOffset = blockOffset + SIZE_OF_BLOCK_HEADER;
+        int tableOffset = literalsOffset + SIZE_OF_INT;
+
+        ByteBuffer buffer = ByteBuffer.wrap(frame.clone()).order(LITTLE_ENDIAN);
+        // literals header: 2 bits block type, 2 bits size format, 14 bits uncompressed size, 14 bits compressed size
+        int literalsHeader = buffer.getInt(literalsOffset);
+        assertThat(literalsHeader & 0b1111).isEqualTo(0b1000 | COMPRESSED_LITERALS_BLOCK);
+        int tableSize = new Huffman().readTable(frame, ARRAY_BYTE_BASE_OFFSET + tableOffset, literalsHeader >>> 18);
+
+        buffer.putInt(literalsOffset, (literalsHeader | TREELESS_LITERALS_BLOCK) - (tableSize << 18));
+        // block header: 1 bit last block, 2 bits block type, 21 bits block size
+        buffer.putInt(blockOffset, buffer.getInt(blockOffset) - (tableSize << 3));
+        return Bytes.concat(
+                Arrays.copyOf(buffer.array(), tableOffset),
+                Arrays.copyOfRange(buffer.array(), tableOffset + tableSize, frame.length));
     }
 }
