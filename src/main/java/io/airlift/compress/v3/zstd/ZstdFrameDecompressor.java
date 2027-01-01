@@ -404,9 +404,12 @@ class ZstdFrameDecompressor
                 }
 
                 // decode sequence
-                int literalsLengthCode = literalsLengthSymbols[literalsLengthState];
-                int matchLengthCode = matchLengthSymbols[matchLengthState];
-                int offsetCode = offsetCodesSymbols[offsetCodesState];
+                int literalsLengthCode = literalsLengthSymbols[literalsLengthState] & 0xFF;
+                int matchLengthCode = matchLengthSymbols[matchLengthState] & 0xFF;
+                int offsetCode = offsetCodesSymbols[offsetCodesState] & 0xFF;
+                verify(literalsLengthCode < LITERALS_LENGTH_BITS.length, input, "Input is corrupted");
+                verify(matchLengthCode < MATCH_LENGTH_BITS.length, input, "Input is corrupted");
+                verify(offsetCode < OFFSET_CODES_BASE.length, input, "Input is corrupted");
 
                 int literalsLengthBits = LITERALS_LENGTH_BITS[literalsLengthCode];
                 int matchLengthBits = MATCH_LENGTH_BITS[matchLengthCode];
@@ -890,8 +893,10 @@ class ZstdFrameDecompressor
             int exponent = windowDescriptor >>> 3;
             int mantissa = windowDescriptor & 0b111;
 
-            int base = 1 << (MIN_WINDOW_LOG + exponent);
-            windowSize = base + (base / 8) * mantissa;
+            long base = 1L << (MIN_WINDOW_LOG + exponent);
+            long windowSizeLong = base + (base / 8) * mantissa;
+            verify(windowSizeLong > 0 && windowSizeLong <= MAX_WINDOW_SIZE, input, "Window size too large (not yet supported)");
+            windowSize = (int) windowSizeLong;
         }
 
         // decode dictionary id
@@ -937,6 +942,9 @@ class ZstdFrameDecompressor
                 input += SIZE_OF_LONG;
             }
             default -> throw new AssertionError();
+        }
+        if (singleSegment || contentSizeDescriptor != 0) {
+            verify(contentSize >= 0 && contentSize <= Integer.MAX_VALUE, input, "Content size too large");
         }
 
         boolean hasChecksum = (frameHeaderDescriptor & 0b100) != 0;

@@ -18,6 +18,7 @@ import com.google.common.primitives.Bytes;
 import io.airlift.compress.v3.MalformedInputException;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.util.Arrays;
 import java.util.HexFormat;
@@ -162,6 +163,47 @@ class TestZstdMalformedInput
                     .isInstanceOf(MalformedInputException.class)
                     .hasMessageMatching("Invalid magic prefix: fd2fb526.*");
         }
+    }
+
+    @Test
+    void testContentSizeOverflowIsMalformedInput()
+    {
+        byte[] compressed = HexFormat.of().parseHex("28b52ffde0000000000100000009000041");
+        byte[] output = new byte[UNCOMPRESSED.length];
+        for (ZstdDecompressor decompressor : decompressors()) {
+            assertThatThrownBy(() -> decompressor.decompress(compressed, 0, compressed.length, output, 0, output.length))
+                    .as(decompressor.getClass().getSimpleName())
+                    .isInstanceOf(MalformedInputException.class);
+        }
+        assertThatThrownBy(() -> new ZstdJavaInputStream(new ByteArrayInputStream(compressed)).readAllBytes())
+                .isInstanceOf(MalformedInputException.class);
+    }
+
+    @Test
+    void testLargeWindowDescriptorIsMalformedInput()
+    {
+        byte[] compressed = HexFormat.of().parseHex("28b52ffd00a809000041");
+        byte[] output = new byte[UNCOMPRESSED.length];
+        ZstdDecompressor decompressor = new ZstdJavaDecompressor();
+        assertThatThrownBy(() -> decompressor.decompress(compressed, 0, compressed.length, output, 0, output.length))
+                .as(decompressor.getClass().getSimpleName())
+                .isInstanceOf(MalformedInputException.class);
+        assertThatThrownBy(() -> new ZstdJavaInputStream(new ByteArrayInputStream(compressed)).readAllBytes())
+                .isInstanceOf(MalformedInputException.class);
+    }
+
+    @Test
+    void testCorruptHuffmanWeightsAreMalformedInput()
+    {
+        byte[] compressed = HexFormat.of().parseHex("28b52ffd640401d50200524513a6706102b07712d978526b8ec49304005814ccb48a20041eb3c7684757b606932e3725d17bb0a86208354aa19252640898068c242a4d41d253aceb9eacc328ed6894451728975064c0d6f4140b0200a7595050694199017724d08b");
+        byte[] output = new byte[UNCOMPRESSED.length];
+        for (ZstdDecompressor decompressor : decompressors()) {
+            assertThatThrownBy(() -> decompressor.decompress(compressed, 0, compressed.length, output, 0, output.length))
+                    .as(decompressor.getClass().getSimpleName())
+                    .isInstanceOf(MalformedInputException.class);
+        }
+        assertThatThrownBy(() -> new ZstdJavaInputStream(new ByteArrayInputStream(compressed)).readAllBytes())
+                .isInstanceOf(MalformedInputException.class);
     }
 
     private static List<ZstdDecompressor> decompressors()
